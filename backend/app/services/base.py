@@ -44,17 +44,24 @@ class BaseModuleService:
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
 
-    def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    def create_entry(
+        self, values: dict[str, Any], context: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, list[str]]:
         with store.edit(self.MODULE):
-            return self._create_entry(values)
+            return self._create_entry(values, context or {})
 
-    def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    def _create_entry(
+        self, values: dict[str, Any], context: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
             field for field in self.REQUIRED_FIELDS
             if not str(values.get(field) or "").strip()
         ]
         if missing:
             return None, missing
+        error = self.validate_create(values, context or {})
+        if error:
+            return None, [error]
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
@@ -62,14 +69,23 @@ class BaseModuleService:
         entry["pending"] = True
         entry["abnormal"] = False
         rows.append(entry)
-        self.after_create(entry)
+        self.after_create(entry, context or {})
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, context: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, context or {})
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self, entry_id: int, action: str, context: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, str]:
+        # 各模块优先执行自己的业务动作；返回 None 表示不是本模块自定义动作，
+        # 继续走通用状态流转，保证 18 个模块的行动作名仍可直接使用。
+        handled, result = self.execute_domain_action(entry_id, action, context)
+        if handled:
+            return result
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
@@ -87,7 +103,7 @@ class BaseModuleService:
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
-        self.after_action(entry, action)
+        self.after_action(entry, action, context)
         return entry, f"{self.ENTITY}已{action}"
 
     def domain_snapshot(self) -> dict[str, Any]:
@@ -107,8 +123,20 @@ class BaseModuleService:
         }
 
 
-    def after_create(self, entry):
+    def validate_create(
+        self, values: dict[str, Any], context: dict[str, Any],
+    ) -> str | None:
+        """登记前业务校验扩展点；返回错误文案即拒绝登记。"""
+        return None
+
+    def execute_domain_action(
+        self, entry_id: int, action: str, context: dict[str, Any],
+    ) -> tuple[bool, tuple[dict[str, Any] | None, str]]:
+        """领域动作扩展点；默认不接管动作，交给通用状态流转。"""
+        return False, (None, "")
+
+    def after_create(self, entry, context: dict[str, Any] | None = None):
         pass
 
-    def after_action(self, entry, action):
+    def after_action(self, entry, action, context: dict[str, Any] | None = None):
         pass

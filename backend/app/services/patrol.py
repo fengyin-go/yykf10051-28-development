@@ -5,7 +5,7 @@ from app.services.base import BaseModuleService
 
 
 class PatrolService(BaseModuleService):
-    def after_create(self, entry):
+    def after_create(self, entry, context=None):
         an = entry.get("发现异常", "")
         if an and "裂缝" in an:
             from app.store import store

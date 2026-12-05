@@ -22,6 +22,11 @@ from app.services.bridge import BridgeService
 from app.services.climate import ClimateService
 from app.services.accept import AcceptService
 from app.services.budget import BudgetService
+from app.services.authscope import AuthScopeService
+from app.services.position import PositionService
+from app.services.handover import HandoverService
+from app.services.settlement import SettlementService
+from app.services.merger import MergerService
 
 SERVICES: dict[str, BaseModuleService] = {
     "segment": SegmentService(),
@@ -44,6 +49,11 @@ SERVICES: dict[str, BaseModuleService] = {
     "climate": ClimateService(),
     "accept": AcceptService(),
     "budget": BudgetService(),
+    "authscope": AuthScopeService(),
+    "position": PositionService(),
+    "handover": HandoverService(),
+    "settlement": SettlementService(),
+    "merger": MergerService(),
 }
 
 

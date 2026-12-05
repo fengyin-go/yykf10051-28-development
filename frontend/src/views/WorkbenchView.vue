@@ -37,6 +37,18 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
+    <form v-if="needsOperator" class="filter-bar" data-testid="operator-bar" @submit.prevent="reload">
+      <label class="filter-item">
+        <span>当前操作人</span>
+        <input v-model="operator" data-testid="operator" :placeholder="operatorPlaceholder" />
+      </label>
+      <label class="filter-item">
+        <span>岗位</span>
+        <input v-model="position" data-testid="position" placeholder="如：财务" />
+      </label>
+      <button class="btn" data-testid="apply-operator" type="submit">按操作人刷新</button>
+    </form>
+
     <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
@@ -115,6 +127,16 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+// 核销、合并、交班这类动作必须带办理人和岗位，页面提供一个显式入口。
+const needsOperator = computed(() =>
+  meta.actions.some((action: string) => [
+    '发起核销', '核销签发', '支出调整', '交班签收', '交班拒绝',
+    '方案合并', '方案合并审批',
+  ].includes(action)))
+const operator = ref('')
+const position = ref('')
+const operatorPlaceholder = computed(() =>
+  meta.key === 'budget' || meta.key === 'handover' ? '如：甲 / 乙' : '如：总工')
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -168,7 +190,36 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const context: Record<string, unknown> = {}
+    if (needsOperator.value) {
+      if (!operator.value.trim()) throw new Error('请先填写当前操作人，再办理该动作')
+      context.operator = operator.value.trim()
+      if (position.value.trim()) context.position = position.value.trim()
+      if (meta.key === 'budget') {
+        const section = row['施工段']
+        if (typeof section === 'string' && section) context.section = section
+        if (action === '支出调整') {
+          const amount = window.prompt('本次支出调整（补还）金额', '20')
+          if (!amount) throw new Error('缺少支出调整金额')
+          context.amount = Number(amount)
+        }
+        if (action === '交班签收' || action === '交班拒绝') {
+          const batch = window.prompt('交班批次编号', String(row['交班批次'] ?? 'BATCH-K5-01'))
+          if (!batch) throw new Error('缺少交班批次编号')
+          context.batch = batch
+        }
+      }
+      if (meta.key === 'repair' && (action === '方案合并' || action === '方案合并审批')) {
+        const targetPlan = window.prompt('合并后的方案编号', 'K5-合并')
+        if (!targetPlan) throw new Error('缺少合并后的方案编号')
+        const sourcePlans = window.prompt('合并前方案编号（逗号分隔）', 'K5-北,K5-南')
+        if (!sourcePlans) throw new Error('缺少合并前方案')
+        context.target_plan = targetPlan
+        context.source_plans = sourcePlans.split(/[,，、]/).map((item) => item.trim()).filter(Boolean)
+        context.sections = ['北段', '南段']
+      }
+    }
+    const result = await applyAction(meta.key, Number(row.id), action, context)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {

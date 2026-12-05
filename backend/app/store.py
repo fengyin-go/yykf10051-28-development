@@ -32,16 +32,24 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """Open one write transaction and lazily track every module it touches.
+
+        Cross-module business rules (writing a budget write-off into the repair
+        settlement ledger, accepting a handover batch, ...) must be saved in the
+        same transaction as the source record.  ``rows()`` registers a module the
+        first time it is read, and the exit path flushes all registered modules.
+        """
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records: dict[str, list[dict]] = {module: self.read(db, module)}
+            token = self.active.set((db, records))
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                for name, module_records in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(module_records, ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -55,11 +63,24 @@ class Store:
     def module_names(self):
         return sorted(SEED_ROWS)
 
+    def reset(self):
+        """恢复出厂示例数据，供本地调试和测试使用。"""
+        with closing(self.connect()) as db, db:
+            db.executemany(
+                "INSERT OR REPLACE INTO modules VALUES (?,?)",
+                [
+                    (name, json.dumps(rows, ensure_ascii=False))
+                    for name, rows in SEED_ROWS.items()
+                ],
+            )
+
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module not in records:
+                records[module] = self.read(db, module)
+            return records[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 
